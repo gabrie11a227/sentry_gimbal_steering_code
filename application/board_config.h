@@ -26,7 +26,8 @@
 #define SHOOT_FRICTION_RIGHT_ID 6u
 #define SHOOT_FRICTION_LEFT_ID 7u
 #define SHOOT_LOADER_ID 1u
-/* 旧舵轮yaw归中编码器3938；IMU方向及PID沿用rm-sentry，需实车重新核对安装方向。 */
+/* 旧舵轮yaw归中编码器3938；IMU方向及PID沿用rm-sentry，
+ * BMI088 的俯仰/横滚安装方向由 modules/imu/ins_task.h 的 IMU_MOUNT_YAW_DEG 决定。 */
 #define YAW_CHASSIS_ALIGN_ECD 3938
 #define YAW_ECD_GREATER_THAN_4096 0
 #define PITCH_HORIZON_ECD 3412

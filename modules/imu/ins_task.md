@@ -17,6 +17,23 @@
 由于历史遗留问题,IMU模块耦合程度高.后续实现BSP_SPI,将bmi088 middleware删除.仅保留BMI088读取的协议和寄存器定义等,单独实现IMU模块.
 > 移植已经完成,请转而使用module/BMI088的模块. 当前文件夹将在beta1.2停止支持, 1.5之后删除. INS_Task届时会被放到algorithm中,以提供对不同IMU的兼容.
 
+## 通道对应（角度与角速度）
+
+`attitude_t`里的通道按名称一一对应，不做交叉：`Pitch`/`Gyro[0]`是俯仰通道(绕X轴)，
+`Roll`/`Gyro[1]`是横滚通道(绕Y轴)，`Yaw`/`YawTotalAngle`/`Gyro[2]`是航向通道。
+`ins_task.c`输出`INS.Pitch = QEKF_INS.Pitch`、`INS.Roll = QEKF_INS.Roll`，云台pitch轴
+用`imu_snapshot.Pitch`和`imu_snapshot.Gyro[0]`，取的是同一根轴，不要再交叉对调。
+
+## 安装方向（俯仰/横滚轴）
+
+`ins_task.h`的`IMU_MOUNT_YAW_DEG`表示BMI088芯片相对机身绕Z轴的安装角，只允许
+`0`、`90`、`-90`，其他值编译期`#error`，默认`0`(芯片与机身同向)。芯片转过90°时，
+`INS_Task`会把陀螺仪和加速度计**同时**旋转到机体系：只调欧拉角输出而不转传感器，
+EKF的陀螺积分与重力观测会停在不同的轴上。
+
+实车核对：架空空转，绕机身X轴(俯仰通道)摆动时看`INS.Pitch`，应只有Pitch变化；
+只有在芯片确实装偏90°时才动用该宏，通道对调问题应在上面的映射层面解决。
+
 ## Orbit结构体成员地址异常
 
 若展开INS后，q、Gyro、Accel等数组显示同一地址，Roll/Pitch/Yaw也完全相同，

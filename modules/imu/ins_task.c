@@ -143,25 +143,29 @@ void INS_Task(void)
             return;
         }
 
-        // INS.Accel[X] =  BMI088.Accel[X];
-        // INS.Accel[Y] =  BMI088.Accel[Y];    
-        // INS.Accel[Z] =  BMI088.Accel[Z];   
-
-        // INS.Gyro[X] =  BMI088.Gyro[X];     
-        // INS.Gyro[Y] = -BMI088.Gyro[Y];     
-        // INS.Gyro[Z] =  BMI088.Gyro[Z];
-
-        INS.Accel[X] =  BMI088.Accel[X];   
-        INS.Accel[Y] =  BMI088.Accel[Y];    
-        INS.Accel[Z] =  BMI088.Accel[Z];   
-
-        INS.Gyro[X] =  BMI088.Gyro[X];     
-        INS.Gyro[Y] =  BMI088.Gyro[Y];     
-        INS.Gyro[Z] =  BMI088.Gyro[Z];
-
-        //InitialTODO:搞清楚陀螺仪方向
-
-
+        /* 芯片系 -> 机体系：按 IMU_MOUNT_YAW_DEG 绕 Z 轴旋转，默认0即同向。
+         * 只有芯片实际装偏90°时才用90/-90，此时陀螺和加速度计必须整对旋转；
+         * 若只是通道接错，应在下面的姿态通道映射里改，不要靠旋转传感器来兜。 */
+#if IMU_MOUNT_YAW_DEG == 0
+        INS.Accel[X] =  BMI088.Accel[X];
+        INS.Accel[Y] =  BMI088.Accel[Y];
+        INS.Gyro[X]  =  BMI088.Gyro[X];
+        INS.Gyro[Y]  =  BMI088.Gyro[Y];
+#elif IMU_MOUNT_YAW_DEG == 90
+        INS.Accel[X] = -BMI088.Accel[Y];
+        INS.Accel[Y] =  BMI088.Accel[X];
+        INS.Gyro[X]  = -BMI088.Gyro[Y];
+        INS.Gyro[Y]  =  BMI088.Gyro[X];
+#elif IMU_MOUNT_YAW_DEG == -90
+        INS.Accel[X] =  BMI088.Accel[Y];
+        INS.Accel[Y] = -BMI088.Accel[X];
+        INS.Gyro[X]  =  BMI088.Gyro[Y];
+        INS.Gyro[Y]  = -BMI088.Gyro[X];
+#else
+#error "IMU_MOUNT_YAW_DEG must be -90, 0 or 90"
+#endif
+        INS.Accel[Z] =  BMI088.Accel[Z];
+        INS.Gyro[Z]  =  BMI088.Gyro[Z];
 
         // demo function,用于修正安装误差,可以不管,本demo暂时没用
         IMU_Param_Correction(&IMU_Param, INS.Gyro, INS.Accel);
@@ -189,12 +193,12 @@ void INS_Task(void)
         }
         BodyFrameToEarthFrame(INS.MotionAccel_b, INS.MotionAccel_n, INS.q); // 转换回导航系n
         
-        // INS.Yaw = QEKF_INS.Yaw;
-        // INS.Pitch = QEKF_INS.Pitch;
-        // INS.Roll = QEKF_INS.Roll;
+        /* 姿态通道按名称一一对应输出：Pitch 取 EKF 的 pitch 通道(绕X轴)，
+         * Roll 取 roll 通道(绕Y轴)，云台各轴再按同一通道取角度和角速度反馈。
+         * 此处不要再交叉对调，否则云台pitch轴会拿到roll的角度。 */
         INS.Yaw = QEKF_INS.Yaw;
-        INS.Pitch = QEKF_INS.Roll;
-        INS.Roll = QEKF_INS.Pitch;
+        INS.Pitch = QEKF_INS.Pitch;
+        INS.Roll = QEKF_INS.Roll;
         INS.YawTotalAngle = QEKF_INS.YawTotalAngle;
 
         // 发布同一次解算的角速度、姿态和时间戳，避免读到混合两轮数据的姿态。

@@ -38,10 +38,21 @@
             "request": "launch",
             "device": "STM32F407IG",
             "program": "${workspaceFolder}/build/sentry_gimbal_steering_code.elf",
+            // 固定探针：probe=auto 会优先找 J-Link，这里明确用 CMSIS-DAP 并锁定序列号
             "probe": "cmsis-dap",
+            "cmsisDapSerial": "507874186770",
+            // 强制 v2 WinUSB，避开 HID 通道的 “DAP_Transfer failed: HID read timed out”
+            "cmsisDapTransport": "winusb",
             "interface": "SWD",
-            "flashBeforeDebug": false,
-            "runToEntryPoint": "main"
+            // 默认 4000 kHz，降到 2000 kHz 与 OpenOCD 实测可用的速率一致
+            "speedKHz": 2000,
+            // 烧录用内置算法；若仍报 DAP 传输超时，改成 "openocd"（Orbit 自带 OpenOCD）
+            "flashBackend": "native",
+            // 必须为 true：Orbit 只在烧录流程里加载 ELF，false 会报 no ELF symbols
+            "flashBeforeDebug": true,
+            "runToEntryPoint": "main",
+            // 工程还没有 RTT 打印，先关掉以免控制台刷 RttControlBlockUnavailable
+            "rttLogEnabled": false
         },
 
         // 使用dap-link(如无线调试器时的参考配置)

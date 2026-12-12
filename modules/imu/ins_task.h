@@ -25,6 +25,16 @@
 
 #define INS_TASK_PERIOD 1
 
+/* BMI088 相对机身绕 Z 轴的安装角(度)，实车核对后用。默认 0 表示芯片与机身同向。
+ *   0   : 芯片 X/Y 与机身 X/Y 同向；
+ *   90  : 芯片绕 Z 逆时针转过 90°，机身 X = -芯片 Y、机身 Y = +芯片 X；
+ *  -90  : 芯片绕 Z 顺时针转过 90°，机身 X = +芯片 Y、机身 Y = -芯片 X。
+ * 90/-90 会让俯仰轴与横滚轴互换：陀螺和加速度计必须同时旋转，只改欧拉角输出
+ * 会让 EKF 的陀螺积分与重力观测停在不同的轴上。 */
+#ifndef IMU_MOUNT_YAW_DEG
+#define IMU_MOUNT_YAW_DEG 0
+#endif
+
 typedef struct
 {
     float Gyro[3];  // X/Y/Z角速度，rad/s

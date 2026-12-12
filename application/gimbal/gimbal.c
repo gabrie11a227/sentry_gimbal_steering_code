@@ -12,6 +12,19 @@
 
 #define GIMBAL_MOTOR_TIMEOUT_MS 20u ///< 两轴反馈最大有效期，ms。
 
+/* ---- Pitch 速度环阶跃测试 ----------------------------------------------
+ * 1 = 启用：pitch 外环切到 SPEED_LOOP，目标改为 ±GIMBAL_SPEED_STEP_RADPS 的方波；
+ * 0 = 关闭：恢复角度+速度串级，遥控/视觉目标生效。
+ * 只在架空、无弹、云台可在中位附近自由摆动时使用。 */
+#ifndef GIMBAL_PITCH_SPEED_STEP_TEST
+#define GIMBAL_PITCH_SPEED_STEP_TEST 1
+#endif
+#define GIMBAL_SPEED_STEP_RADPS     0.6f   ///< 方波幅值，rad/s；0.6约34deg/s
+#define GIMBAL_SPEED_STEP_HALF_MS   500u   ///< 半周期，ms；0.6rad/s x 0.5s 约17deg，留在±20deg行程内
+#define GIMBAL_SPEED_STEP_GUARD_DEG 20.0f  ///< 角度护栏，超过即输出0，防止撞限位
+/* 电机指令为正时 Pitch 增大(实测)；motor_reverse_flag 会把步进值取反后再送环。 */
+#define GIMBAL_STEP_CMD_SIGN        (-1.0f)
+
 static attitude_t imu_snapshot;                   ///< 地址固定，作为OTHER_FEED反馈来源，不可改为任务栈变量。
 static DJIMotorInstance *gimbal_yaw_motor;        ///< Yaw电机，由本应用设目标、MotorTask执行闭环。
 static DJIMotorInstance *gimbal_pitch_motor;      ///< Pitch电机，保留原单角度环。
@@ -77,28 +90,43 @@ void GimbalInit(void)
             {
                 .angle_PID =
                     {
-                        .Kp = 800,
-                        .Ki = 50,
-                        .Kd = 150,
+                        .Kp = 100,
+                        .Ki = 0,
+                        // 有了速度内环，阻尼由内环提供；外环D会和内环叠加，先置0。
+                        .Kd = 0,
                         .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
                         .IntegralLimit = 200,
+                        .MaxOut = 20,
+                    },
+                .speed_PID =
+                    {
+                        // 反馈是IMU角速度(rad/s)，与yaw同量纲；yaw用1550，pitch惯量不同先取低一档。
+                        .Kp = 4000,
+                        .Ki = 0,
+                        .Kd = 0,
+                        .Improve = PID_Integral_Limit | PID_Derivative_On_Measurement,
+                        .IntegralLimit = 10000,
                         .MaxOut = 30000,
                     },
-                .other_angle_feedback_ptr = &imu_snapshot.Pitch,
-                .other_speed_feedback_ptr = &imu_snapshot.Gyro[1],
+                .other_angle_feedback_ptr = &imu_snapshot.Pitch,  ///< pitch角度通道(绕X轴)
+                .other_speed_feedback_ptr = &imu_snapshot.Gyro[0], ///< 与角度同轴：pitch角速度(Gyro X)
             },
         .controller_setting_init_config =
             {
                 .angle_feedback_source = OTHER_FEED,
                 .speed_feedback_source = OTHER_FEED,
                 .outer_loop_type = ANGLE_LOOP,
-                .close_loop_type = ANGLE_LOOP,
+                .close_loop_type = ANGLE_LOOP | SPEED_LOOP,
                 .motor_reverse_flag = MOTOR_DIRECTION_REVERSE,
             },
         .motor_type = GM6020,
-    }; ///< Pitch保留rm-sentry当前实际启用的单角度环。
+    }; ///< Pitch改为角度+速度串级：角度环输出作为速度环参考。
     gimbal_yaw_motor = DJIMotorInit(&yaw_config);
     gimbal_pitch_motor = DJIMotorInit(&pitch_config);
+#if GIMBAL_PITCH_SPEED_STEP_TEST
+    // 速度环阶跃：把pitch外环切成速度环，DJIMotorSetRef的值从此是rad/s参考。
+    DJIMotorOuterLoop(gimbal_pitch_motor, SPEED_LOOP);
+#endif
     DJIMotorStop(gimbal_yaw_motor);
     DJIMotorStop(gimbal_pitch_motor);
     gimbal_feedback_publisher = PubRegister("gimbal_feed", sizeof(Gimbal_Upload_Data_s));
@@ -112,7 +140,7 @@ void GimbalInit(void)
 static void UpdateGimbalFeedback(void)
 {
     uint8_t imu_online = INS_GetSnapshot(&imu_snapshot) && isfinite(imu_snapshot.YawTotalAngle) &&
-                         isfinite(imu_snapshot.Pitch) && isfinite(imu_snapshot.Gyro[1]) &&
+                         isfinite(imu_snapshot.Pitch) && isfinite(imu_snapshot.Gyro[0]) &&
                          isfinite(imu_snapshot.Gyro[2]);
     uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
@@ -132,6 +160,34 @@ static uint8_t IsGimbalTargetValid(void)
            (gimbal_command.gimbal_mode == GIMBAL_GYRO_MODE || gimbal_command.gimbal_mode == GIMBAL_FREE_MODE);
 }
 
+#if GIMBAL_PITCH_SPEED_STEP_TEST
+/**
+ * @brief 产生速度环用的方波参考(rad/s)，正负对称，并在超角度时归零。
+ * @note 起始相位为 +幅值；云台会在中位附近来回摆动，不会单向跑到底。
+ */
+static float PitchSpeedStepRef(void)
+{
+    static uint32_t start_tick;
+    uint32_t now = HAL_GetTick();
+    if (start_tick == 0)
+    {
+        start_tick = now;
+    }
+    uint32_t phase = (now - start_tick) % (2u * GIMBAL_SPEED_STEP_HALF_MS);
+    float ref = (phase < GIMBAL_SPEED_STEP_HALF_MS) ? GIMBAL_SPEED_STEP_RADPS : -GIMBAL_SPEED_STEP_RADPS;
+    /* motor_reverse_flag 会把本返回值取反后再送进速度环，护栏必须按取反后的
+     * 实际指令判断方向，否则会把“往回”的那半当成“往外”拦掉，云台只往一边顶。
+     * 实测：cmd 为正时 Pitch 增大；若实车相反，把 GIMBAL_STEP_CMD_SIGN 改 -1。 */
+    float cmd = GIMBAL_STEP_CMD_SIGN * ref;
+    if ((imu_snapshot.Pitch > GIMBAL_SPEED_STEP_GUARD_DEG && cmd > 0.0f) ||
+        (imu_snapshot.Pitch < -GIMBAL_SPEED_STEP_GUARD_DEG && cmd < 0.0f))
+    {
+        ref = 0.0f;
+    }
+    return ref;
+}
+#endif
+
 void GimbalTask(void)
 {
     uint8_t command_valid = SubGetMessage(gimbal_command_subscriber, &gimbal_command);
@@ -140,7 +196,11 @@ void GimbalTask(void)
     if (command_valid && IsGimbalTargetValid())
     {
         DJIMotorSetRef(gimbal_yaw_motor, gimbal_command.yaw);
+#if GIMBAL_PITCH_SPEED_STEP_TEST
+        DJIMotorSetRef(gimbal_pitch_motor, PitchSpeedStepRef());
+#else
         DJIMotorSetRef(gimbal_pitch_motor, gimbal_command.pitch);
+#endif
         DJIMotorEnable(gimbal_yaw_motor);
         DJIMotorEnable(gimbal_pitch_motor);
     }
