@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @file gimbal.c
  * @brief 基于rm-sentry的云台应用：消息中心目标、INS快照和DJIMotor闭环
  * @note PID及反向目标约定取自rm-sentry；仅CAN、ID和yaw机械归中值按旧舵轮硬件适配。
@@ -25,6 +25,11 @@
 /* 电机指令为正时 Pitch 增大(实测)；motor_reverse_flag 会把步进值取反后再送环。 */
 #define GIMBAL_STEP_CMD_SIGN        (-1.0f)
 
+/* pitch速度环角速度反馈一阶低通：只滤pitch电机用的角速度，其它轴/视觉保持原值。 */
+#define GIMBAL_PITCH_SPEED_LPF_HZ   30.0f
+static float pitch_speed_filtered;      ///< 30Hz低通后的pitch角速度反馈，rad/s
+static uint32_t pitch_speed_filtered_ms; ///< 上次滤波时间，ms
+
 static attitude_t imu_snapshot;                   ///< 地址固定，作为OTHER_FEED反馈来源，不可改为任务栈变量。
 static DJIMotorInstance *gimbal_yaw_motor;        ///< Yaw电机，由本应用设目标、MotorTask执行闭环。
 static DJIMotorInstance *gimbal_pitch_motor;      ///< Pitch电机，保留原单角度环。
@@ -32,6 +37,7 @@ static Publisher_t *gimbal_feedback_publisher;    ///< gimbal_feed发布端，�
 static Subscriber_t *gimbal_command_subscriber;   ///< gimbal_cmd订阅端，不访问CMD私有状态。
 static Gimbal_Upload_Data_s gimbal_feedback_data; ///< Ozone可整体展开，含本板IMU和执行层在线结果。
 static Gimbal_Ctrl_Cmd_s gimbal_command;          ///< 本轮目标，缺失时不执行旧目标。
+static float pitch_current_feedforward = -1500.0f; ///< pitch电流前馈，叠加速度环输出；-1500约为满量程的5%。
 
 attitude_t *get_IMU_data(void)
 {
@@ -90,7 +96,7 @@ void GimbalInit(void)
             {
                 .angle_PID =
                     {
-                        .Kp = 100,
+                        .Kp = 1,
                         .Ki = 0,
                         // 有了速度内环，阻尼由内环提供；外环D会和内环叠加，先置0。
                         .Kd = 0,
@@ -101,20 +107,22 @@ void GimbalInit(void)
                 .speed_PID =
                     {
                         // 反馈是IMU角速度(rad/s)，与yaw同量纲；yaw用1550，pitch惯量不同先取低一档。
-                        .Kp = 4000,
-                        .Ki = 0,
+                        .Kp = 4500,
+                        .Ki = 70000,
                         .Kd = 0,
                         .Improve = PID_Integral_Limit | PID_Derivative_On_Measurement,
-                        .IntegralLimit = 10000,
+                        .IntegralLimit = 100000,
                         .MaxOut = 30000,
                     },
+                .current_feedforward_ptr = &pitch_current_feedforward, ///< pitch电流前馈
                 .other_angle_feedback_ptr = &imu_snapshot.Pitch,  ///< pitch角度通道(绕X轴)
-                .other_speed_feedback_ptr = &imu_snapshot.Gyro[0], ///< 与角度同轴：pitch角速度(Gyro X)
+                .other_speed_feedback_ptr = &pitch_speed_filtered, ///< pitch角速度反馈(30Hz低通)
             },
         .controller_setting_init_config =
             {
                 .angle_feedback_source = OTHER_FEED,
                 .speed_feedback_source = OTHER_FEED,
+                .feedforward_flag = CURRENT_FEEDFORWARD,
                 .outer_loop_type = ANGLE_LOOP,
                 .close_loop_type = ANGLE_LOOP | SPEED_LOOP,
                 .motor_reverse_flag = MOTOR_DIRECTION_REVERSE,
@@ -133,13 +141,39 @@ void GimbalInit(void)
     gimbal_command_subscriber = SubRegister("gimbal_cmd", sizeof(Gimbal_Ctrl_Cmd_s));
 }
 
+/** @brief pitch速度环角速度反馈一阶低通(30Hz)，只在快照有效时调用。 */
+static void UpdatePitchSpeedFilter(void)
+{
+    uint32_t now = HAL_GetTick();
+    if (pitch_speed_filtered_ms == 0u)
+    {
+        pitch_speed_filtered = imu_snapshot.Gyro[0];
+        pitch_speed_filtered_ms = now;
+        return;
+    }
+    float dt_s = (now - pitch_speed_filtered_ms) * 0.001f;
+    pitch_speed_filtered_ms = now;
+    if (dt_s <= 0.0f || dt_s > 0.2f)
+    {
+        dt_s = 0.005f; // 首次调用或任务被长时间阻塞时，用标称5ms周期
+    }
+    const float rc = 1.0f / (2.0f * 3.14159265f * GIMBAL_PITCH_SPEED_LPF_HZ);
+    const float alpha = dt_s / (rc + dt_s);
+    pitch_speed_filtered += alpha * (imu_snapshot.Gyro[0] - pitch_speed_filtered);
+}
+
 /**
  * @brief 采集固定地址的INS快照与两轴反馈，更新执行层就绪状态。
  * @note 反馈临界区避免读取中途被CAN回调修改；不保证两电机同时采样。
  */
 static void UpdateGimbalFeedback(void)
 {
-    uint8_t imu_online = INS_GetSnapshot(&imu_snapshot) && isfinite(imu_snapshot.YawTotalAngle) &&
+    uint8_t snapshot_ok = INS_GetSnapshot(&imu_snapshot);
+    if (snapshot_ok)
+    {
+        UpdatePitchSpeedFilter();
+    }
+    uint8_t imu_online = snapshot_ok && isfinite(imu_snapshot.YawTotalAngle) &&
                          isfinite(imu_snapshot.Pitch) && isfinite(imu_snapshot.Gyro[0]) &&
                          isfinite(imu_snapshot.Gyro[2]);
     uint32_t interrupt_mask = __get_PRIMASK();

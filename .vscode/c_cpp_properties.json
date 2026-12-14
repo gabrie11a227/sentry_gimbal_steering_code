@@ -17,8 +17,8 @@
                 "${workspaceFolder}/Middlewares/ST/ARM/DSP/Include",
                 "${workspaceFolder}/Middlewares/Third_Party/SEGGER/RTT",
                 "${workspaceFolder}/Middlewares/Third_Party/SEGGER/Config",
-                "${workspaceFolder}/application/chassis",
-                "${workspaceFolder}/modules/swerve",
+                "${workspaceFolder}/application/gimbal",
+                "${workspaceFolder}/application/shoot",
                 "${workspaceFolder}/application/cmd",
                 "${workspaceFolder}/application",
                 "${workspaceFolder}/bsp/dwt",
@@ -62,7 +62,7 @@
                 "ARM_MATH_CM4",
                 "DISABLE_LOG_SYSTEM"
             ],
-            "compilerPath": "D:/msys64/mingw64/bin/arm-none-eabi-gcc.exe",
+            "compilerPath": "D:/msys64/ucrt64/bin/arm-none-eabi-gcc.exe",
             "compilerArgs": [
                 "-mcpu=cortex-m4",
                 "-mthumb",

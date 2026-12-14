@@ -16,11 +16,14 @@
         "robot.h": "c"
     },
     "C_Cpp.default.configurationProvider": "",
-    "makefile.makePath": "D:\\msys64\\mingw64\\bin\\mingw32-make.exe",
-    "cortex-debug.armToolchainPath": "D:\\msys64\\mingw64\\bin",
-    "cortex-debug.gdbPath": "D:\\msys64\\mingw64\\bin\\gdb-multiarch.exe",
-    "cortex-debug.openocdPath": "D:\\msys64\\mingw64\\bin\\openocd.exe",
-    "cortex-debug.JLinkGDBServerPath": "C:\\Program Files\\SEGGER\\JLink\\JLinkGDBServerCL.exe",
+    // 本工程用 Makefile 构建，CMake 那套只作参考，禁止插件自动配置/弹“选择工具包”
+    "cmake.configureOnOpen": false,
+    "cmake.automaticReconfigure": false,
+    "makefile.makePath": "D:\\msys64\\ucrt64\\bin\\mingw32-make.exe",
+    "cortex-debug.armToolchainPath": "D:\\RM\\tools\\arm-gnu-toolchain-13.3.1\\bin",
+    "cortex-debug.gdbPath": "D:\\msys64\\ucrt64\\bin\\gdb-multiarch.exe",
+    "cortex-debug.openocdPath": "D:\\RM\\tools\\openocd-0.12.0-7\\bin\\openocd.EXE",
+    "cortex-debug.JLinkGDBServerPath": "D:\\JLINK\\JLink_V984\\JLinkGDBServerCL.exe",
     "emberprobe.sampleFrequencyHz": 200,
     "memory-view.trackDebuggers": [
         "ozone",
@@ -30,5 +33,5 @@
         "ozone",
         "orbit"
     ],
-    "orbit.defaultProgram": "E:\\RM\\new steering sentry\\sentry_gimbal_steering_code\\build\\sentry_gimbal_steering_code.elf"
+    "orbit.defaultProgram": "C:/Users/Gabriella/Desktop/sentry_gimbal_steering_code/build/sentry_gimbal_steering_code.elf"
 }

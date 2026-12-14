@@ -14,7 +14,7 @@
                     ]
                 }
             },
-            "command": "export PATH=/mingw64/bin:$PATH && cd \"$(cygpath -u '${workspaceFolder}')\" && mingw32-make -j24",
+            "command": "export PATH=/ucrt64/bin:/mingw64/bin:$PATH && cd \"$(cygpath -u '${workspaceFolder}')\" && mingw32-make -j24",
             "problemMatcher": [],
             "group": {
                 "kind": "build",
@@ -34,7 +34,7 @@
                     ]
                 }
             },
-            "command": "export PATH=/mingw64/bin:$PATH && cd \"$(cygpath -u '${workspaceFolder}')\" && mingw32-make -j24 && mingw32-make download_dap",
+            "command": "export PATH=/ucrt64/bin:/mingw64/bin:$PATH && cd \"$(cygpath -u '${workspaceFolder}')\" && mingw32-make -j24 && mingw32-make download_dap",
             "group": {
                 "kind": "build",
                 "isDefault": false
@@ -53,7 +53,7 @@
                     ]
                 }
             },
-            "command": "export PATH=/mingw64/bin:$PATH && cd \"$(cygpath -u '${workspaceFolder}')\" && mingw32-make -j24 && mingw32-make download_jlink",
+            "command": "export PATH=/ucrt64/bin:/mingw64/bin:$PATH && cd \"$(cygpath -u '${workspaceFolder}')\" && mingw32-make -j24 && mingw32-make download_jlink SEGGER_DIR=\"D:/JLINK/JLink_V984\"",
             "group": {
                 "kind": "build",
                 "isDefault": false
