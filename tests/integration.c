@@ -452,8 +452,7 @@ void test_main(void)
             if (mode == ROBOT_CONTROL_MODE_SAFE || mode == ROBOT_CONTROL_MODE_ZERO_FORCE)
             { check_stopped(); continue; }
             CHECK(gimbal_control.gimbal_cmd.gimbal_mode ==
-                  (mode == ROBOT_CONTROL_MODE_MOVE ? GIMBAL_ZERO_FORCE
-                  : mode == ROBOT_CONTROL_MODE_FRICTION_ONLY ? GIMBAL_FREE_MODE : GIMBAL_GYRO_MODE));
+                  (mode == ROBOT_CONTROL_MODE_MOVE ? GIMBAL_ZERO_FORCE : GIMBAL_GYRO_MODE));
             CHECK(fabsf(gimbal_control.chassis_cmd.offset_angle) < 0.001f);
             if (mode == ROBOT_CONTROL_MODE_MOVE)
                 CHECK(gimbal_control.chassis_cmd.chassis_mode == CHASSIS_REMOTE && gimbal_control.chassis_cmd.mode == 0);
@@ -464,7 +463,7 @@ void test_main(void)
             if (mode == ROBOT_CONTROL_MODE_COMPETITION || mode == ROBOT_CONTROL_MODE_GIMBAL_FIRE)
                 CHECK(gimbal_control.chassis_cmd.vx == 0 && !gimbal_control.vision_online);
             else CHECK(fabsf(gimbal_control.chassis_cmd.vx - 600) < 0.001f);
-            uint8_t shooting = mode == ROBOT_CONTROL_MODE_FIRE; // FRICTION_ONLY now angle-loop debug mode
+            uint8_t shooting = mode == ROBOT_CONTROL_MODE_FRICTION_ONLY || mode == ROBOT_CONTROL_MODE_FIRE;
             CHECK(gimbal_control.shoot_cmd.shoot_mode == (shooting ? SHOOT_ON : SHOOT_OFF));
             CHECK(gimbal_control.shoot_cmd.friction_mode == (shooting ? FRICTION_ON : FRICTION_OFF));
             CHECK(gimbal_control.shoot_cmd.load_mode == (mode == ROBOT_CONTROL_MODE_FIRE ? LOAD_BURSTFIRE : LOAD_STOP));

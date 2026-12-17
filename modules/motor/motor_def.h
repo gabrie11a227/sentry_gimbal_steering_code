@@ -95,6 +95,7 @@ typedef struct
     PIDInstance angle_PID;
 
     float pid_ref; // 将会作为每个环的输入和输出顺次通过串级闭环
+    float angle_ref_scale; // 角度环输出→速度参考的缩放系数(0按1处理)，见DJIMotorControl
 } Motor_Controller_s;
 
 /* 电机类型枚举 */
@@ -124,6 +125,8 @@ typedef struct
     PID_Init_Config_s current_PID;
     PID_Init_Config_s speed_PID;
     PID_Init_Config_s angle_PID;
+
+    float angle_ref_scale; // 角度环输出→速度参考的缩放系数(0按1处理)
 } Motor_Controller_Init_s;
 
 /* 用于初始化CAN电机的结构体,各类电机通用 */

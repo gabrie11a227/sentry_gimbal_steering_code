@@ -184,6 +184,10 @@ DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
     PIDInit(&instance->motor_controller.current_PID, &config->controller_param_init_config.current_PID);
     PIDInit(&instance->motor_controller.speed_PID, &config->controller_param_init_config.speed_PID);
     PIDInit(&instance->motor_controller.angle_PID, &config->controller_param_init_config.angle_PID);
+    // 角度环输出→速度参考的缩放系数：未配置(0)时默认1
+    instance->motor_controller.angle_ref_scale = config->controller_param_init_config.angle_ref_scale != 0.0f
+                                                     ? config->controller_param_init_config.angle_ref_scale
+                                                     : 1.0f;
     //指定电机pid数据反馈源（角度，角速度，前馈数据）
     instance->motor_controller.other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
     instance->motor_controller.other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
@@ -284,6 +288,7 @@ void DJIMotorControl()
                 pid_measure = measure->total_angle; // MOTOR_FEED,对total angle闭环,防止在边界处出现突跃
             // 更新pid_ref进入下一个环
             pid_ref = PIDCalculate(&motor_controller->angle_PID, pid_measure, pid_ref);
+            pid_ref *= motor_controller->angle_ref_scale; // 角度环输出按系数换算为速度参考
         }
 
         // 计算速度环,(外层闭环为速度或位置)且(启用速度环)时会计算速度环

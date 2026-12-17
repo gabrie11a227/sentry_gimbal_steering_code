@@ -10,7 +10,7 @@
 #include "general_def.h"
 
 #define MANUAL_SPIN_RADPS (120.0f * DEGREE_2_RAD) ///< 保留本舵轮已配置的120deg/s，不放大全向轮转速。
-#define GIMBAL_PITCH_LIMIT_DEG 25.0f              ///< 沿用当前舵轮软件限幅，仍需核对实际机械行程。
+#define GIMBAL_PITCH_LIMIT_DEG 20.0f              ///< Pitch目标软件限幅，deg；仍需核对实际机械行程。
 #define PATROL_PITCH_MIN_DEG (-5.0f)              ///< 巡查Pitch下限，deg。
 #define PATROL_PITCH_MAX_DEG 20.0f                ///< 巡查Pitch上限，deg。
 #define PATROL_PITCH_STEP_DEG 0.15f               ///< 原rm-sentry每轮巡查增量，RobotTask延时5ms。
