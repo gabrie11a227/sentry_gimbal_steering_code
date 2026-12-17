@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file gimbal.c
  * @brief 基于rm-sentry的云台应用：消息中心目标、INS快照和DJIMotor闭环
  * @note PID及反向目标约定取自rm-sentry；仅CAN、ID和yaw机械归中值按旧舵轮硬件适配。
@@ -12,18 +12,19 @@
 
 #define GIMBAL_MOTOR_TIMEOUT_MS 20u ///< 两轴反馈最大有效期，ms。
 
-/* ---- Pitch 速度环阶跃测试 ----------------------------------------------
- * 1 = 启用：pitch 外环切到 SPEED_LOOP，目标改为 ±GIMBAL_SPEED_STEP_RADPS 的方波；
+/* ---- Pitch 速度环阶跃测试（重写版） ------------------------------------
+ * 1 = 启用：pitch 外环切成 SPEED_LOOP，DJIMotorSetRef 的值就是速度参考(rad/s)；
  * 0 = 关闭：恢复角度+速度串级，遥控/视觉目标生效。
- * 只在架空、无弹、云台可在中位附近自由摆动时使用。 */
+ * 遥控模式拨杆切到无力档(GIMBAL_ZERO_FORCE)时，方波目标强制为0并复位，
+ * 拨回陀螺/自由档后从“等待 DELAY”重新开始。只在架空、无弹时使用。 */
 #ifndef GIMBAL_PITCH_SPEED_STEP_TEST
-#define GIMBAL_PITCH_SPEED_STEP_TEST 1
+#define GIMBAL_PITCH_SPEED_STEP_TEST 0
 #endif
 #define GIMBAL_SPEED_STEP_RADPS     0.6f   ///< 方波幅值，rad/s；0.6约34deg/s
-#define GIMBAL_SPEED_STEP_HALF_MS   500u   ///< 半周期，ms；0.6rad/s x 0.5s 约17deg，留在±20deg行程内
-#define GIMBAL_SPEED_STEP_GUARD_DEG 20.0f  ///< 角度护栏，超过即输出0，防止撞限位
-/* 电机指令为正时 Pitch 增大(实测)；motor_reverse_flag 会把步进值取反后再送环。 */
-#define GIMBAL_STEP_CMD_SIGN        (-1.0f)
+#define GIMBAL_SPEED_STEP_HALF_MS   500u   ///< 半周期，ms
+#define GIMBAL_SPEED_STEP_DELAY_MS  1000u  ///< 开始前输出0的等待时间，ms
+#define GIMBAL_SPEED_STEP_GUARD_DEG 20.0f  ///< 实测|Pitch|超过后，不再允许继续往外
+#define GIMBAL_STEP_CMD_SIGN        (-1.0f) ///< 指令正方向与Pitch增大的关系（实测-1）
 
 /* pitch速度环角速度反馈一阶低通：只滤pitch电机用的角速度，其它轴/视觉保持原值。 */
 #define GIMBAL_PITCH_SPEED_LPF_HZ   30.0f
@@ -195,30 +196,110 @@ static uint8_t IsGimbalTargetValid(void)
 }
 
 #if GIMBAL_PITCH_SPEED_STEP_TEST
-/**
- * @brief 产生速度环用的方波参考(rad/s)，正负对称，并在超角度时归零。
- * @note 起始相位为 +幅值；云台会在中位附近来回摆动，不会单向跑到底。
- */
-static float PitchSpeedStepRef(void)
+/** @brief pitch速度环阶跃发生器的状态。 */
+static struct
 {
-    static uint32_t start_tick;
-    uint32_t now = HAL_GetTick();
-    if (start_tick == 0)
+    uint32_t start_tick; ///< 方波开始计时；0表示未启动
+    float ref;           ///< 最近一次输出的速度参考，rad/s
+} pitch_step;
+
+/** @brief 阶跃发生器复位：清计时、清输出（无力档、失效时调用）。 */
+static void PitchSpeedStepReset(void)
+{
+    pitch_step.start_tick = 0u;
+    pitch_step.ref = 0.0f;
+}
+
+/**
+ * @brief 产生pitch速度环的阶跃参考(rad/s)。
+ * @note 流程：等 DELAY(输出0) -> 一直持续输出 ±幅值方波（无总时长限制）。
+ *       无力档或非陀螺/自由档：输出0并复位，拨回工作档后从头开始。
+ *       超角度护栏只拦“继续往外”的方向，允许往回走。
+ */
+static float PitchSpeedStep(void)
+{
+    /* 无力档/非工作档：目标置0并复位，重新拨回工作档后从头开始 */
+    if (gimbal_command.gimbal_mode != GIMBAL_GYRO_MODE &&
+        gimbal_command.gimbal_mode != GIMBAL_FREE_MODE)
     {
-        start_tick = now;
+        PitchSpeedStepReset();
+        return 0.0f;
     }
-    uint32_t phase = (now - start_tick) % (2u * GIMBAL_SPEED_STEP_HALF_MS);
-    float ref = (phase < GIMBAL_SPEED_STEP_HALF_MS) ? GIMBAL_SPEED_STEP_RADPS : -GIMBAL_SPEED_STEP_RADPS;
-    /* motor_reverse_flag 会把本返回值取反后再送进速度环，护栏必须按取反后的
-     * 实际指令判断方向，否则会把“往回”的那半当成“往外”拦掉，云台只往一边顶。
-     * 实测：cmd 为正时 Pitch 增大；若实车相反，把 GIMBAL_STEP_CMD_SIGN 改 -1。 */
+
+    uint32_t now = HAL_GetTick();
+    if (pitch_step.start_tick == 0u)
+    {
+        pitch_step.start_tick = now;
+    }
+    uint32_t t = now - pitch_step.start_tick;
+    float ref = 0.0f;
+    if (t >= GIMBAL_SPEED_STEP_DELAY_MS)
+    {
+        t -= GIMBAL_SPEED_STEP_DELAY_MS;
+        /* 不设总时长：方波一直输出，直到切到无力档或关闭测试 */
+        uint32_t phase = t % (2u * GIMBAL_SPEED_STEP_HALF_MS);
+        ref = (phase < GIMBAL_SPEED_STEP_HALF_MS) ? GIMBAL_SPEED_STEP_RADPS : -GIMBAL_SPEED_STEP_RADPS;
+    }
+
+    /* 护栏：按取反后的实际指令判断方向，只拦继续往外的那半 */
     float cmd = GIMBAL_STEP_CMD_SIGN * ref;
     if ((imu_snapshot.Pitch > GIMBAL_SPEED_STEP_GUARD_DEG && cmd > 0.0f) ||
         (imu_snapshot.Pitch < -GIMBAL_SPEED_STEP_GUARD_DEG && cmd < 0.0f))
     {
         ref = 0.0f;
     }
+    pitch_step.ref = ref;
     return ref;
+}
+#endif
+
+/* ---- Pitch 角度环阶跃测试 ----------------------------------------------
+ * 仅当 gimbal_command.gimbal_mode == GIMBAL_FREE_MODE（左下+右中拨杆档）时生效；
+ * 该档下pitch目标由下面的方波发生器给出，脱离该档（含无力档）自动复位为0。
+ * 角度环仍是 角度(外)+速度(内) 串级，速度环PID保持。 */
+#ifndef GIMBAL_PITCH_ANGLE_STEP_TEST
+#define GIMBAL_PITCH_ANGLE_STEP_TEST 1
+#endif
+#define GIMBAL_ANGLE_STEP_LOW_DEG   0.0f   ///< 方波低电平目标，deg
+#define GIMBAL_ANGLE_STEP_HIGH_DEG  5.0f   ///< 方波高电平目标，deg
+#define GIMBAL_ANGLE_STEP_HALF_MS   500u   ///< 半周期，ms
+#define GIMBAL_ANGLE_STEP_DELAY_MS  1000u  ///< 开始前输出0的等待时间，ms
+
+#if GIMBAL_PITCH_ANGLE_STEP_TEST
+static struct
+{
+    uint32_t start_tick;  ///< 方波开始计时；0表示未启动
+    float target_deg;     ///< 最近一次输出的角度目标，deg
+} pitch_angle_step;
+
+/** @brief 角度阶跃发生器复位：清计时、目标回0。 */
+static void PitchAngleStepReset(void)
+{
+    pitch_angle_step.start_tick = 0u;
+    pitch_angle_step.target_deg = GIMBAL_ANGLE_STEP_LOW_DEG;
+}
+
+/**
+ * @brief 产生pitch角度环的阶跃目标(deg)。
+ * @note 等 DELAY(输出0) -> 持续输出 LOW/HIGH 方波；无总时长限制。
+ */
+static float PitchAngleStep(void)
+{
+    uint32_t now = HAL_GetTick();
+    if (pitch_angle_step.start_tick == 0u)
+    {
+        pitch_angle_step.start_tick = now;
+    }
+    uint32_t t = now - pitch_angle_step.start_tick;
+    float target = GIMBAL_ANGLE_STEP_LOW_DEG;
+    if (t >= GIMBAL_ANGLE_STEP_DELAY_MS)
+    {
+        t -= GIMBAL_ANGLE_STEP_DELAY_MS;
+        uint32_t phase = t % (2u * GIMBAL_ANGLE_STEP_HALF_MS);
+        target = (phase < GIMBAL_ANGLE_STEP_HALF_MS) ? GIMBAL_ANGLE_STEP_HIGH_DEG : GIMBAL_ANGLE_STEP_LOW_DEG;
+    }
+    pitch_angle_step.target_deg = target;
+    return target;
 }
 #endif
 
@@ -226,12 +307,24 @@ void GimbalTask(void)
 {
     uint8_t command_valid = SubGetMessage(gimbal_command_subscriber, &gimbal_command);
     UpdateGimbalFeedback();
+#if GIMBAL_PITCH_ANGLE_STEP_TEST
+    /* 左下+右中档(GIMBAL_FREE_MODE)：pitch目标切换到角度阶跃方波；其它档复位。 */
+    if (gimbal_command.gimbal_mode == GIMBAL_FREE_MODE)
+    {
+        gimbal_command.pitch = PitchAngleStep();
+    }
+    else
+    {
+        PitchAngleStepReset();
+    }
+#endif
     // 首帧未到、任务消息缺失、INS/任一电机过期或目标非法时，两轴均保持零电流。
     if (command_valid && IsGimbalTargetValid())
     {
         DJIMotorSetRef(gimbal_yaw_motor, gimbal_command.yaw);
 #if GIMBAL_PITCH_SPEED_STEP_TEST
-        DJIMotorSetRef(gimbal_pitch_motor, PitchSpeedStepRef());
+        // 速度环方波；无力档时 PitchSpeedStep 已返回0并复位
+        DJIMotorSetRef(gimbal_pitch_motor, PitchSpeedStep());
 #else
         DJIMotorSetRef(gimbal_pitch_motor, gimbal_command.pitch);
 #endif
@@ -240,6 +333,11 @@ void GimbalTask(void)
     }
     else
     {
+#if GIMBAL_PITCH_SPEED_STEP_TEST
+        // 无力档/无效：方波目标强制为0并复位；拨回工作档后从头开始
+        DJIMotorSetRef(gimbal_pitch_motor, 0.0f);
+        PitchSpeedStepReset();
+#endif
         DJIMotorStop(gimbal_yaw_motor);
         DJIMotorStop(gimbal_pitch_motor);
     }

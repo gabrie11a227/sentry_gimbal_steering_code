@@ -192,11 +192,16 @@ static void ApplyRobotControlMode(RobotControlState_s *state, RobotControlMode_e
             chassis->chassis_spin_speed = MANUAL_SPIN_RADPS;
             break;
         case ROBOT_CONTROL_MODE_FRICTION_ONLY:
+            // 单角度环调试档(左下+右中)：不开摩擦轮/发射，用 GIMBAL_FREE_MODE 标记该档，
+            // 云台板据此把 pitch 目标切换成角度环阶跃方波。
+            state->gimbal_cmd.gimbal_mode = GIMBAL_FREE_MODE;
+            chassis->chassis_mode = CHASSIS_NO_FOLLOW;
+            break;
         case ROBOT_CONTROL_MODE_FIRE:
             chassis->chassis_mode = CHASSIS_NO_FOLLOW;
             state->shoot_cmd.shoot_mode = SHOOT_ON;
             state->shoot_cmd.friction_mode = FRICTION_ON;
-            state->shoot_cmd.load_mode = mode == ROBOT_CONTROL_MODE_FIRE ? LOAD_BURSTFIRE : LOAD_STOP;
+            state->shoot_cmd.load_mode = LOAD_BURSTFIRE;
             break;
         default:
             break;
